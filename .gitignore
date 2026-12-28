@@ -1,0 +1,5 @@
+secrets.yaml
+.esphome/
+__pycache__/
+test_dcf77
+test_dcf77.exe

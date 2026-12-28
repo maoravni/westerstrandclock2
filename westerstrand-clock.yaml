@@ -1,0 +1,203 @@
+substitutions:
+  hotspot_name: Westerstrand Clock
+
+esphome:
+  name: westerstrand-clock
+  friendly_name: Westerstrand Clock
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [westerstrand_tc]
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_key
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    encryption:
+
+wifi:
+  ap:
+    ssid: ${hotspot_name}
+    password: !secret hotspot_password
+  reboot_timeout: 0s
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  local: true
+  ota: false
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: UTC
+
+westerstrand_tc:
+  id: tc_clock
+  in1_pin: GPIO25
+  in2_pin: GPIO26
+  default_timezone: Asia/Jerusalem
+  timezone_select:
+    name: Time zone
+
+switch:
+  - platform: template
+    name: Clock output
+    icon: mdi:clock-outline
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - lambda: id(tc_clock).set_enabled(true);
+    turn_off_action:
+      - lambda: id(tc_clock).set_enabled(false);
+
+  - platform: template
+    name: Transmit time code
+    icon: mdi:broadcast
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - lambda: id(tc_clock).set_transmit(true);
+    turn_off_action:
+      - lambda: id(tc_clock).set_transmit(false);
+
+  - platform: template
+    name: Automatic daylight saving
+    icon: mdi:sun-clock
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - lambda: id(tc_clock).set_auto_dst(true);
+    turn_off_action:
+      - lambda: id(tc_clock).set_auto_dst(false);
+
+  - platform: template
+    name: Reverse polarity
+    icon: mdi:swap-horizontal
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - lambda: id(tc_clock).set_reverse_polarity(true);
+    turn_off_action:
+      - lambda: id(tc_clock).set_reverse_polarity(false);
+
+  - platform: template
+    name: TC-POL mode
+    icon: mdi:sine-wave
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - lambda: id(tc_clock).set_tc_pol(true);
+    turn_off_action:
+      - lambda: id(tc_clock).set_tc_pol(false);
+
+button:
+  - platform: template
+    name: Restart clock
+    icon: mdi:restart
+    on_press:
+      - lambda: id(tc_clock).restart();
+
+text_sensor:
+  - platform: template
+    name: Status
+    icon: mdi:information-outline
+    update_interval: 1s
+    lambda: return std::string(id(tc_clock).status_text());
+
+  - platform: template
+    name: Last transmitted time
+    icon: mdi:clock-check-outline
+    update_interval: 1s
+    lambda: return id(tc_clock).last_frame_text();
+
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi signal
+    update_interval: 60s
+
+  - platform: uptime
+    name: Uptime
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO4
+
+light:
+  - platform: monochromatic
+    name: Display backlight
+    output: backlight_pwm
+    restore_mode: RESTORE_DEFAULT_ON
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO19
+
+font:
+  - file: gfonts://Roboto
+    id: font_large
+    size: 40
+    glyphs: "0123456789:-"
+  - file: gfonts://Roboto
+    id: font_small
+    size: 16
+
+display:
+  - platform: mipi_spi
+    model: T-DISPLAY
+    cs_pin:
+      number: GPIO5
+      ignore_strapping_warning: true
+    dc_pin: GPIO16
+    reset_pin: GPIO23
+    rotation: 90
+    update_interval: 1s
+    lambda: |-
+      auto *wifi = wifi::global_wifi_component;
+      if (wifi->is_ap_active() && !wifi->is_connected()) {
+        it.print(120, 10, id(font_small), TextAlign::TOP_CENTER, "Wi-Fi setup");
+        it.print(120, 45, id(font_small), TextAlign::TOP_CENTER, "Join: ${hotspot_name}");
+        it.print(120, 70, id(font_small), TextAlign::TOP_CENTER, "Open: 192.168.4.1");
+        it.print(120, 105, id(font_small), TextAlign::TOP_CENTER, id(tc_clock).status_text());
+        return;
+      }
+
+      auto now = id(tc_clock).local_now();
+      if (now.is_valid()) {
+        it.strftime(120, 0, id(font_large), TextAlign::TOP_CENTER, "%H:%M:%S", now);
+        it.strftime(120, 46, id(font_small), TextAlign::TOP_CENTER, "%a %d %b %Y", now);
+      } else {
+        it.print(120, 0, id(font_large), TextAlign::TOP_CENTER, "--:--:--");
+      }
+
+      const char *zone = id(tc_clock).timezone_name();
+      const char *slash = strrchr(zone, '/');
+      const char *dst = now.is_valid() && now.is_dst ? " (DST)" : "";
+      it.printf(120, 66, id(font_small), TextAlign::TOP_CENTER, "%s%s", slash ? slash + 1 : zone, dst);
+      it.print(120, 86, id(font_small), TextAlign::TOP_CENTER, id(tc_clock).status_text());
+
+      if (wifi->is_connected()) {
+        char ip[network::IP_ADDRESS_BUFFER_SIZE];
+        wifi->get_ip_addresses()[0].str_to(ip);
+        it.printf(120, 110, id(font_small), TextAlign::TOP_CENTER, "Wi-Fi %s", ip);
+      } else {
+        it.print(120, 110, id(font_small), TextAlign::TOP_CENTER, "Wi-Fi connecting...");
+      }
